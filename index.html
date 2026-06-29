@@ -36,7 +36,7 @@
   .header-actions{ display:flex; align-items:center; gap:10px; flex-shrink:0; }
 
   .ring-wrap{ position:relative; width:52px; height:52px; flex-shrink:0; }
-  .ring-label{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-family:'IBM Plex Mono',monospace; font-size:11px; font-weight:600; color:var(--ink); }
+  .ring-label{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-family:'IBM Plex Mono',monospace; font-weight:600; color:var(--ink); }
 
   .icon-btn{ width:36px; height:36px; display:flex; align-items:center; justify-content:center; border:1px solid var(--line); border-radius:8px; flex-shrink:0; }
   .icon-btn:hover{ background:var(--lineSoft); }
@@ -47,7 +47,6 @@
   .card{ position:relative; background:var(--surface); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
   .card-strip{ height:4px; background:linear-gradient(90deg,var(--accent),var(--gold),var(--sky)); }
   .card-body{ padding:16px; }
-  .card + .card{ margin-top:12px; }
   .stack > .card{ margin-top:12px; }
   .stack > .card:first-child{ margin-top:0; }
 
@@ -97,9 +96,6 @@
   .section-tab{ padding:16px; }
   .empty-state{ text-align:center; padding:28px 8px; color:var(--inkMuted); font-size:13px; }
 
-  .driving-step{ display:flex; align-items:center; gap:10px; padding:11px 0; border-bottom:1px solid var(--lineSoft); }
-  .step-number{ font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--gold); width:18px; flex-shrink:0; }
-
   .modal-backdrop{ position:fixed; inset:0; background:rgba(22,58,63,.55); display:flex; align-items:flex-start; justify-content:center; padding:20px; z-index:60; overflow-y:auto; }
   .modal-panel{ background:var(--surface); border-radius:14px; max-width:380px; width:100%; padding:20px; margin-top:30px; }
   .modal-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
@@ -110,6 +106,8 @@
   canvas{ max-width:100%; }
 
   .wallet-amount{ font-family:'Sora',sans-serif; font-size:30px; margin-top:10px; }
+  .history-row{ padding:12px 0; border-bottom:1px solid var(--lineSoft); }
+  .history-row:last-child{ border-bottom:none; }
 </style>
 </head>
 <body>
@@ -120,10 +118,6 @@
 (function(){
   "use strict";
 
-  // -----------------------------------------------------------------------
-  // Palette (mirrors the CSS vars, for use in canvas/SVG contexts that
-  // can't reliably resolve CSS custom properties)
-  // -----------------------------------------------------------------------
   var COLORS = {
     ink:"#163A3F", inkMuted:"#5C7C80", line:"#D9EBEA", lineSoft:"#ECF7F6",
     accent:"#FF6F47", accent2:"#1E9D86", gold:"#C97A1B", sky:"#39AFD1", surface:"#FFFFFF"
@@ -149,7 +143,12 @@
   }
   function formatNoteDate(iso){
     var d=new Date(iso);
-    return d.toLocaleDateString("en-US",{day:"2-digit",month:"short"}).toUpperCase()+" · "+d.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"});
+    return d.toLocaleDateString("en-US",{day:"2-digit",month:"short"}).toUpperCase()+" \u00b7 "+d.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"});
+  }
+  function formatHistoryDate(key){
+    var parts = key.split("-");
+    var d = new Date(parseInt(parts[0],10), parseInt(parts[1],10)-1, parseInt(parts[2],10));
+    return d.toLocaleDateString("en-US",{weekday:"short",day:"2-digit",month:"short"}).toUpperCase();
   }
 
   // -----------------------------------------------------------------------
@@ -196,7 +195,6 @@
     if(path.indexOf("daily.")===0) saveDaily();
     else if(path.indexOf("weekly.")===0) saveWeekly();
     else if(path.indexOf("monthly.")===0) saveMonthly();
-    else if(path.indexOf("driving.")===0) saveDriving();
     else if(path.indexOf("settings.")===0) saveSettings();
   }
 
@@ -211,18 +209,17 @@
     gymTrained:false, gymIntensity:0, dietClean:false, supplementsChecked:[],
     prayer:{ fajr:false, dhuhr:false, asr:false, maghrib:false, isha:false },
     meditationDone:false, meditationMinutes:0, wisdomNote:"",
-    readingType:"pm", readingDone:false, readingWhat:"", deepVoicePracticed:false
+    readingType:"pm", readingDone:false, readingWhat:"", deepVoicePracticed:false,
+    chessDone:false, japaneseDone:false
   };
   var DEFAULT_WEEKLY = { social:"", videos:0, agentContacts:0, indexingDone:false, newUsersOnshore:0, newUsersOffshore:0 };
   var DEFAULT_MONTHLY = { linkedinPosts:0 };
-  var DEFAULT_DRIVING = { theoryBooked:false, theoryPassed:false, hoursLogged:0, practicalBooked:false, practicalPassed:false };
   var DEFAULT_FINANCIAL = { balance:null };
   var DEFAULT_STREAK = { count:0, lastDate:null };
 
   function merge(defaults, val){
     if(!val) return JSON.parse(JSON.stringify(defaults));
-    var out = Object.assign({}, defaults, val);
-    return out;
+    return Object.assign({}, defaults, val);
   }
 
   // -----------------------------------------------------------------------
@@ -245,11 +242,11 @@
     daily: loadedDaily,
     weekly: merge(DEFAULT_WEEKLY, dbGet("weekly:"+weekKey, null)),
     monthly: merge(DEFAULT_MONTHLY, dbGet("monthly:"+monthKeyStr, null)),
-    driving: merge(DEFAULT_DRIVING, dbGet("driving", null)),
     financial: merge(DEFAULT_FINANCIAL, dbGet("financial", null)),
     weightHistory: dbGet("weight-history", []) || [],
     streak: merge(DEFAULT_STREAK, dbGet("diet-streak", null)),
     notes: dbGet("notes", []) || [],
+    oneTimeTasks: dbGet("one-time-tasks", []) || [],
 
     activeTab: "today",
     financialRevealed: false,
@@ -258,7 +255,8 @@
     lastSavedAt: null,
 
     ephemeral: {
-      noteDraft:"", weightInput:"", financialInput:"", newSupplement:"", showWeightInput:false
+      noteDraft:"", weightInput:"", financialInput:"", newSupplement:"", showWeightInput:false,
+      newTask: { body:"", mind:"", soul:"" }
     }
   };
 
@@ -266,11 +264,11 @@
   function saveDaily(){ dbSet("daily:"+todayKey, state.daily); }
   function saveWeekly(){ dbSet("weekly:"+weekKey, state.weekly); }
   function saveMonthly(){ dbSet("monthly:"+monthKeyStr, state.monthly); }
-  function saveDriving(){ dbSet("driving", state.driving); }
   function saveFinancial(){ dbSet("financial", state.financial); }
   function saveWeightHistory(){ dbSet("weight-history", state.weightHistory); }
   function saveStreak(){ dbSet("diet-streak", state.streak); }
   function saveNotes(){ dbSet("notes", state.notes); }
+  function saveOneTimeTasks(){ dbSet("one-time-tasks", state.oneTimeTasks); }
 
   // -----------------------------------------------------------------------
   // Derived values
@@ -281,18 +279,52 @@
     return recent.map(function(k){ return { key:k, data: dbGet(k, null) }; }).filter(function(e){ return e.data; });
   }
 
-  function todayChecklist(){
+  // Pillar / overview calc — operates on an arbitrary daily object so it can
+  // be reused both for "today" (state.daily, including one-time tasks) and
+  // for past days pulled from history (recurring fields only).
+  function pillarItemsFor(dailyObj, category, includeOneTime){
     var items = [];
-    items.push(!!state.daily.gymTrained);
-    items.push(!!state.daily.dietClean);
-    state.settings.supplements.forEach(function(s){ items.push(state.daily.supplementsChecked.indexOf(s) >= 0); });
-    Object.keys(state.daily.prayer).forEach(function(p){ items.push(!!state.daily.prayer[p]); });
-    items.push(!!state.daily.meditationDone);
-    items.push(!!state.daily.readingDone);
-    items.push(!!state.daily.deepVoicePracticed);
-    var done = items.filter(Boolean).length;
-    var total = items.length;
-    return { done:done, total:total, pct: total ? Math.round((done/total)*100) : 0 };
+    if(category === "body"){
+      items.push(!!dailyObj.gymTrained);
+      items.push(!!dailyObj.dietClean);
+      state.settings.supplements.forEach(function(s){ items.push(dailyObj.supplementsChecked.indexOf(s) >= 0); });
+    } else if(category === "mind"){
+      items.push(!!dailyObj.readingDone);
+      items.push(!!dailyObj.deepVoicePracticed);
+      items.push(!!dailyObj.chessDone);
+      items.push(!!dailyObj.japaneseDone);
+    } else if(category === "soul"){
+      Object.keys(dailyObj.prayer).forEach(function(p){ items.push(!!dailyObj.prayer[p]); });
+      items.push(!!dailyObj.meditationDone);
+      items.push(!!(dailyObj.wisdomNote && dailyObj.wisdomNote.trim()));
+    }
+    if(includeOneTime){
+      state.oneTimeTasks.filter(function(t){
+        return t.category === category && (!t.done || t.completedAt === todayKey);
+      }).forEach(function(t){ items.push(!!t.done); });
+    }
+    return items;
+  }
+  function pillarPctFor(dailyObj, category, includeOneTime){
+    var items = pillarItemsFor(dailyObj, category, includeOneTime);
+    if(!items.length) return 0;
+    return Math.round((items.filter(Boolean).length / items.length) * 100);
+  }
+  function overallPctFor(dailyObj, includeOneTime){
+    var all = pillarItemsFor(dailyObj,"body",includeOneTime)
+      .concat(pillarItemsFor(dailyObj,"mind",includeOneTime))
+      .concat(pillarItemsFor(dailyObj,"soul",includeOneTime));
+    if(!all.length) return 0;
+    return Math.round((all.filter(Boolean).length / all.length) * 100);
+  }
+
+  function getDailyHistory(){
+    var keys = dbListKeys("daily:").filter(function(k){ return k !== "daily:"+todayKey; }).sort().reverse();
+    return keys.map(function(k){
+      var d = merge(DEFAULT_DAILY, dbGet(k,null));
+      d.prayer = Object.assign({}, DEFAULT_DAILY.prayer, d.prayer || {});
+      return { dateKeyStr: k.replace("daily:",""), data:d };
+    });
   }
 
   function latestWeight(){
@@ -308,10 +340,6 @@
   function usersPct(){ return Math.max(0, Math.min(100, (weeklyUsersTotal() / state.settings.usersWeeklyTarget) * 100)); }
   function linkedinPct(){ return Math.max(0, Math.min(100, (state.monthly.linkedinPosts / state.settings.linkedinMonthlyTarget) * 100)); }
   function videosPct(){ return Math.max(0, Math.min(100, (state.weekly.videos / state.settings.videoWeeklyTarget) * 100)); }
-  function drivingPct(){
-    var bools=[state.driving.theoryBooked,state.driving.theoryPassed,state.driving.practicalBooked,state.driving.practicalPassed];
-    return (bools.filter(Boolean).length / bools.length) * 100;
-  }
 
   // -----------------------------------------------------------------------
   // Small render helpers
@@ -335,6 +363,12 @@
       '<circle cx="'+(size/2)+'" cy="'+(size/2)+'" r="'+r+'" fill="none" stroke="'+COLORS.lineSoft+'" stroke-width="'+stroke+'"></circle>'+
       '<circle cx="'+(size/2)+'" cy="'+(size/2)+'" r="'+r+'" fill="none" stroke="'+color+'" stroke-width="'+stroke+'" stroke-linecap="round" stroke-dasharray="'+c+'" stroke-dashoffset="'+offset+'"></circle>'+
     '</svg>';
+  }
+  function ringWithLabel(pct, size, stroke, color){
+    size = size||52; stroke = stroke||6;
+    var fontSize = size<50 ? 10 : (size<90 ? 13 : 22);
+    return '<div class="ring-wrap" style="width:'+size+'px;height:'+size+'px;">'+ringSVG(pct,size,stroke,color)+
+      '<span class="ring-label" style="font-size:'+fontSize+'px;">'+pct+'%</span></div>';
   }
   function cardOpen(){ return '<div class="card"><div class="card-strip"></div><div class="card-body">'; }
   function cardClose(){ return '</div></div>'; }
@@ -363,16 +397,48 @@
       (opts.right || '')+
     '</div>';
   }
+  function pillarHeader(title, iconName, pct, color){
+    return '<div class="row"><div class="gap2">'+icon(iconName,14,color)+eyebrow(title)+'</div>'+
+      ringWithLabel(pct,32,4,color)+
+    '</div>';
+  }
+  function oneTimeTaskRow(task){
+    var checked = !!task.done;
+    return '<div class="check-row">'+
+      '<button class="check-left" data-action="toggle-onetime" data-id="'+task.id+'">'+
+        '<span class="checkbox'+(checked?' checked':'')+'">'+(checked?icon("check",12,"#FFFFFF"):'')+'</span>'+
+        '<span style="font-size:14px;'+(checked?('color:'+COLORS.inkMuted+';text-decoration:line-through;'):'')+'">'+esc(task.label)+'</span>'+
+      '</button>'+
+    '</div>';
+  }
+  function oneTimeTasksSection(category){
+    var visible = state.oneTimeTasks.filter(function(t){ return t.category===category && (!t.done || t.completedAt===todayKey); });
+    var html = '<div style="padding-top:10px;border-top:1px solid var(--lineSoft);margin-top:6px;">'+fieldLabel("To-dos");
+    visible.forEach(function(t){ html += oneTimeTaskRow(t); });
+    html += '<div class="gap2" style="padding-top:8px;">'+
+      '<input class="input" data-bind="ephemeral.newTask.'+category+'" data-enter-action="add-onetime" data-category="'+category+'" placeholder="Add a one-off task" value="'+esc(state.ephemeral.newTask[category])+'" style="flex:1;" />'+
+      '<button class="icon-btn" data-action="add-onetime" data-category="'+category+'" aria-label="Add">'+icon("plus",14,COLORS.ink)+'</button>'+
+    '</div></div>';
+    return html;
+  }
+  function gymDots(intensity){
+    var dots='<div class="dots-row">';
+    for(var n=1;n<=5;n++){
+      dots += '<button class="gym-dot'+(intensity>=n?' on':'')+'" data-action="set" data-path="daily.gymIntensity" data-value="'+n+'" aria-label="Intensity '+n+'"></button>';
+    }
+    dots += '</div>';
+    return dots;
+  }
 
   // -----------------------------------------------------------------------
   // Header + metrics
   // -----------------------------------------------------------------------
   function buildHeader(){
-    var cl = todayChecklist();
+    var pct = overallPctFor(state.daily, true);
     return '<header class="top">'+
-      '<div>'+eyebrow("Dispatch — "+formatDispatchDate(today)+" — Sydney")+'<h1 class="h1">DAILY LOG</h1></div>'+
+      '<div>'+eyebrow("Dispatch \u2014 "+formatDispatchDate(today)+" \u2014 Sydney")+'<h1 class="h1">DAILY LOG</h1></div>'+
       '<div class="header-actions">'+
-        '<div class="ring-wrap" title="Today: '+cl.done+'/'+cl.total+' done">'+ringSVG(cl.pct,52,6,COLORS.accent)+'<span class="ring-label">'+cl.pct+'%</span></div>'+
+        '<div title="Today\'s overall progress">'+ringWithLabel(pct,52,6,COLORS.accent2)+'</div>'+
         '<button class="icon-btn" data-action="open-settings" aria-label="Settings">'+icon("settings",16,COLORS.ink)+'</button>'+
       '</div>'+
     '</header>';
@@ -380,11 +446,10 @@
 
   function buildMetrics(){
     var bal = state.financial.balance;
-    var balDisplay = bal==null ? "— —" : (state.financialRevealed ? ("$"+bal.toLocaleString()+" AUD") : "• • • • • •");
+    var balDisplay = bal==null ? "\u2014 \u2014" : (state.financialRevealed ? ("$"+bal.toLocaleString()+" AUD") : "\u2022 \u2022 \u2022 \u2022 \u2022 \u2022");
     var lw = latestWeight();
     var html = '<div class="metrics">';
 
-    // Financial card
     html += cardOpen()+
       '<div class="row"><div class="gap2">'+icon("wallet",14,COLORS.gold)+eyebrow("Financial")+'</div>'+
         '<div class="gap2">'+
@@ -399,14 +464,13 @@
       '</div>';
     } else {
       html += '<div class="wallet-amount">'+balDisplay+'</div>'+
-        '<div class="muted font-mono" style="font-size:11px;margin-top:4px;">'+(bal!=null?"balance · masked by default":"no balance set yet")+'</div>';
+        '<div class="muted font-mono" style="font-size:11px;margin-top:4px;">'+(bal!=null?"balance \u00b7 masked by default":"no balance set yet")+'</div>';
     }
     html += cardClose();
 
-    // Users + Weight
     html += '<div class="metrics-grid2">';
     html += cardOpen()+
-      '<div class="gap2">'+icon("users",14,COLORS.gold)+eyebrow("Users · wk")+'</div>'+
+      '<div class="gap2">'+icon("users",14,COLORS.gold)+eyebrow("Users \u00b7 wk")+'</div>'+
       '<div class="h2" style="margin-top:8px;">'+weeklyUsersTotal()+'<span class="muted font-mono" style="font-size:13px;"> / '+state.settings.usersWeeklyTarget+'</span></div>'+
       '<div style="margin-top:8px;">'+progressBar(usersPct(),COLORS.accent2)+'</div>'+
       '<div class="muted font-mono" style="font-size:11px;margin-top:4px;">'+Math.round(usersPct())+'% of target</div>'+
@@ -422,23 +486,23 @@
         '<button class="btn btn-primary btn-sm" data-action="submit-weight">Log</button>'+
       '</div>';
     } else {
-      html += '<div class="h2" style="margin-top:8px;">'+(lw!=null?lw:"—")+'<span class="muted font-mono" style="font-size:13px;"> / '+state.settings.weightTarget+'kg</span></div>'+
+      html += '<div class="h2" style="margin-top:8px;">'+(lw!=null?lw:"\u2014")+'<span class="muted font-mono" style="font-size:13px;"> / '+state.settings.weightTarget+'kg</span></div>'+
         '<div style="margin-top:8px;">'+progressBar(weightPct(),COLORS.accent)+'</div>'+
         '<div class="muted font-mono" style="font-size:11px;margin-top:4px;">'+Math.round(weightPct())+'% to target</div>';
     }
     html += cardClose();
-    html += '</div>'; // grid2
+    html += '</div>';
 
-    html += '</div>'; // metrics
+    html += '</div>';
     return html;
   }
 
   var TABS = [
     {id:"today", label:"Today"},
+    {id:"overview", label:"Overview"},
     {id:"week", label:"Week"},
     {id:"notes", label:"Notes"},
-    {id:"trends", label:"Trends"},
-    {id:"driving", label:"Driving"}
+    {id:"trends", label:"Trends"}
   ];
 
   function buildTabsNav(){
@@ -451,51 +515,14 @@
   }
 
   // -----------------------------------------------------------------------
-  // TODAY tab
+  // TODAY tab — Soul / Mind / Body
   // -----------------------------------------------------------------------
-  function buildTodayTab(){
+  function buildSoulCard(){
     var d = state.daily;
-    var html = '<div class="section-tab stack">';
+    var pct = pillarPctFor(d,"soul",true);
+    var html = cardOpen() + pillarHeader("Soul","hand",pct,COLORS.sky);
 
-    // Body card
-    html += cardOpen()+eyebrow("Body");
-    html += checkRow({
-      action:"toggle", dataAttrs:'data-path="daily.gymTrained"', icon:"dumbbell", label:"Trained today", checked:d.gymTrained,
-      right: d.gymTrained ? (function(){
-        var dots='<div class="dots-row">';
-        for(var n=1;n<=5;n++){
-          dots += '<button class="gym-dot'+(d.gymIntensity>=n?' on':'')+'" data-action="set" data-path="daily.gymIntensity" data-value="'+n+'" aria-label="Intensity '+n+'"></button>';
-        }
-        dots += '</div>';
-        return dots;
-      })() : ''
-    });
-    html += checkRow({
-      action:"toggle-diet", icon:"apple", label:"Clean eating day", checked:d.dietClean,
-      sub: state.streak.count>0 ? (state.streak.count+" day streak") : null
-    });
-    html += cardClose();
-
-    // Supplements card
-    html += cardOpen()+eyebrow("Supplements")+'<div style="margin-top:4px;">';
-    if(state.settings.supplements.length===0){
-      html += '<div class="muted" style="font-size:12px;padding:8px 0;">No supplements added yet.</div>';
-    }
-    state.settings.supplements.forEach(function(name){
-      var checked = d.supplementsChecked.indexOf(name) >= 0;
-      html += checkRow({
-        action:"toggle-supplement", dataAttrs:'data-name="'+esc(name)+'"', icon:"pill", label:name, checked:checked,
-        right:'<button data-action="remove-supplement" data-name="'+esc(name)+'" aria-label="Remove">'+icon("x",13,COLORS.inkMuted)+'</button>'
-      });
-    });
-    html += '<div class="gap2" style="padding-top:12px;">'+
-      '<input class="input" data-bind="ephemeral.newSupplement" data-enter-action="add-supplement" placeholder="Add supplement" value="'+esc(state.ephemeral.newSupplement)+'" style="flex:1;" />'+
-      '<button class="icon-btn" data-action="add-supplement" aria-label="Add">'+icon("plus",14,COLORS.ink)+'</button>'+
-    '</div></div>'+cardClose();
-
-    // Soul card
-    html += cardOpen()+eyebrow("Soul")+'<div style="margin-top:4px;">';
-    html += '<div class="check-row" style="align-items:center;">'+icon("hand",14,COLORS.gold)+
+    html += '<div class="check-row" style="align-items:center;">'+icon("hand",14,COLORS.sky)+
       '<span style="font-size:14px;margin-right:4px;">Prayer</span><div class="chip-row">';
     Object.keys(d.prayer).forEach(function(p){
       html += '<button class="chip'+(d.prayer[p]?' active':'')+'" data-action="toggle" data-path="daily.prayer.'+p+'">'+p.slice(0,3)+'</button>';
@@ -507,13 +534,21 @@
       right: d.meditationDone ? stepperHTML("daily.meditationMinutes", d.meditationMinutes, 0) : ''
     });
 
-    html += '<div style="padding-top:12px;"><div class="gap2" style="margin-bottom:6px;">'+icon("sparkles",14,COLORS.gold)+
-      '<span style="font-size:14px;">Field note — one raw, honest line</span></div>'+
+    html += '<div style="padding-top:12px;"><div class="gap2" style="margin-bottom:6px;">'+icon("sparkles",14,COLORS.sky)+
+      '<span style="font-size:14px;">Field note \u2014 one raw, honest line</span></div>'+
       textareaHTML({path:"daily.wisdomNote", value:d.wisdomNote, placeholder:"What's true today, unfiltered..."})+
-    '</div></div>'+cardClose();
+    '</div>';
 
-    // Craft card
-    html += cardOpen()+eyebrow("Craft")+'<div style="margin-top:4px;">';
+    html += oneTimeTasksSection("soul");
+    html += cardClose();
+    return html;
+  }
+
+  function buildMindCard(){
+    var d = state.daily;
+    var pct = pillarPctFor(d,"mind",true);
+    var html = cardOpen() + pillarHeader("Mind","book-open",pct,COLORS.gold);
+
     html += '<div class="check-row" style="align-items:center;">'+icon("book-open",14,COLORS.gold)+
       '<span style="font-size:14px;flex:1;margin-right:auto;">Reading</span><div class="chip-row">'+
       '<button class="chip chip-jade'+(d.readingType==="pm"?' active':'')+'" data-action="set" data-path="daily.readingType" data-value="pm">Product</button>'+
@@ -521,10 +556,103 @@
     '</div></div>';
     html += checkRow({ action:"toggle", dataAttrs:'data-path="daily.readingDone"', icon:"book-open", label:"Read today", checked:d.readingDone });
     if(d.readingDone){
-      html += '<input class="input" data-bind="daily.readingWhat" placeholder="What did you read?" value="'+esc(d.readingWhat)+'" style="margin-top:8px;" />';
+      html += '<input class="input" data-bind="daily.readingWhat" placeholder="What did you read?" value="'+esc(d.readingWhat)+'" style="margin:8px 0;" />';
     }
     html += checkRow({ action:"toggle", dataAttrs:'data-path="daily.deepVoicePracticed"', icon:"mic", label:"Deep voice practice", checked:d.deepVoicePracticed });
-    html += '</div>'+cardClose();
+    html += checkRow({ action:"toggle", dataAttrs:'data-path="daily.chessDone"', icon:"crown", label:"Chess", checked:d.chessDone });
+    html += checkRow({ action:"toggle", dataAttrs:'data-path="daily.japaneseDone"', icon:"languages", label:"Japanese study", checked:d.japaneseDone });
+
+    html += oneTimeTasksSection("mind");
+    html += cardClose();
+    return html;
+  }
+
+  function buildBodyCard(){
+    var d = state.daily;
+    var pct = pillarPctFor(d,"body",true);
+    var html = cardOpen() + pillarHeader("Body","dumbbell",pct,COLORS.accent);
+
+    html += checkRow({
+      action:"toggle", dataAttrs:'data-path="daily.gymTrained"', icon:"dumbbell", label:"Trained today", checked:d.gymTrained,
+      right: d.gymTrained ? gymDots(d.gymIntensity) : ''
+    });
+    html += checkRow({
+      action:"toggle-diet", icon:"apple", label:"Clean eating day", checked:d.dietClean,
+      sub: state.streak.count>0 ? (state.streak.count+" day streak") : null
+    });
+
+    html += '<div style="padding-top:10px;border-top:1px solid var(--lineSoft);margin-top:6px;">'+fieldLabel("Supplements");
+    if(state.settings.supplements.length===0){
+      html += '<div class="muted" style="font-size:12px;padding:6px 0;">No supplements added yet.</div>';
+    }
+    state.settings.supplements.forEach(function(name){
+      var checked = d.supplementsChecked.indexOf(name) >= 0;
+      html += checkRow({
+        action:"toggle-supplement", dataAttrs:'data-name="'+esc(name)+'"', icon:"pill", label:name, checked:checked,
+        right:'<button data-action="remove-supplement" data-name="'+esc(name)+'" aria-label="Remove">'+icon("x",13,COLORS.inkMuted)+'</button>'
+      });
+    });
+    html += '<div class="gap2" style="padding-top:8px;">'+
+      '<input class="input" data-bind="ephemeral.newSupplement" data-enter-action="add-supplement" placeholder="Add supplement" value="'+esc(state.ephemeral.newSupplement)+'" style="flex:1;" />'+
+      '<button class="icon-btn" data-action="add-supplement" aria-label="Add">'+icon("plus",14,COLORS.ink)+'</button>'+
+    '</div></div>';
+
+    html += oneTimeTasksSection("body");
+    html += cardClose();
+    return html;
+  }
+
+  function buildTodayTab(){
+    return '<div class="section-tab stack">' + buildSoulCard() + buildMindCard() + buildBodyCard() + '</div>';
+  }
+
+  // -----------------------------------------------------------------------
+  // OVERVIEW tab
+  // -----------------------------------------------------------------------
+  function pillarRingBlock(label, pct, color){
+    return '<div style="text-align:center;">'+ringWithLabel(pct,68,7,color)+
+      '<div class="muted font-mono" style="font-size:10px;margin-top:8px;text-transform:uppercase;letter-spacing:.08em;">'+label+'</div></div>';
+  }
+  function historyEntryHTML(entry){
+    var pct = overallPctFor(entry.data, false);
+    var html = '<div class="history-row">'+
+      '<div class="row"><span class="font-mono" style="font-size:12px;font-weight:600;">'+formatHistoryDate(entry.dateKeyStr)+'</span>'+
+      '<span class="font-mono muted" style="font-size:11px;">'+pct+'% done</span></div>';
+    if(entry.data.wisdomNote && entry.data.wisdomNote.trim()){
+      html += '<div style="font-size:13px;margin-top:6px;"><span class="muted">Soul \u2014</span> '+esc(entry.data.wisdomNote)+'</div>';
+    }
+    if(entry.data.readingWhat && entry.data.readingWhat.trim()){
+      html += '<div style="font-size:13px;margin-top:4px;"><span class="muted">Mind \u2014</span> '+esc(entry.data.readingWhat)+'</div>';
+    }
+    html += '</div>';
+    return html;
+  }
+  function buildOverviewTab(){
+    var soul = pillarPctFor(state.daily,"soul",true);
+    var mind = pillarPctFor(state.daily,"mind",true);
+    var body = pillarPctFor(state.daily,"body",true);
+    var overall = overallPctFor(state.daily,true);
+
+    var html = '<div class="section-tab stack">';
+    html += cardOpen()+eyebrow("Today's balance")+
+      '<div style="display:flex;justify-content:center;margin:18px 0 8px;">'+ringWithLabel(overall,120,11,COLORS.accent2)+'</div>'+
+      '<div style="display:flex;justify-content:space-around;margin-top:6px;">'+
+        pillarRingBlock("Soul",soul,COLORS.sky)+
+        pillarRingBlock("Mind",mind,COLORS.gold)+
+        pillarRingBlock("Body",body,COLORS.accent)+
+      '</div>'+
+    cardClose();
+
+    html += cardOpen()+eyebrow("Past days");
+    var history = getDailyHistory();
+    if(history.length===0){
+      html += '<div class="empty-state">No previous days yet \u2014 check back tomorrow.</div>';
+    } else {
+      html += '<div style="margin-top:6px;">';
+      history.forEach(function(entry){ html += historyEntryHTML(entry); });
+      html += '</div>';
+    }
+    html += cardClose();
 
     html += '</div>';
     return html;
@@ -543,8 +671,8 @@
     '</div>'+cardClose();
 
     html += cardOpen()+eyebrow("Relocify")+'<div style="margin-top:12px;">';
-    html += '<div style="margin-bottom:14px;">'+fieldLabel("New users — onshore")+stepperHTML("weekly.newUsersOnshore", w.newUsersOnshore, 0)+'</div>';
-    html += '<div style="margin-bottom:14px;">'+fieldLabel("New users — offshore")+stepperHTML("weekly.newUsersOffshore", w.newUsersOffshore, 0)+'</div>';
+    html += '<div style="margin-bottom:14px;">'+fieldLabel("New users \u2014 onshore")+stepperHTML("weekly.newUsersOnshore", w.newUsersOnshore, 0)+'</div>';
+    html += '<div style="margin-bottom:14px;">'+fieldLabel("New users \u2014 offshore")+stepperHTML("weekly.newUsersOffshore", w.newUsersOffshore, 0)+'</div>';
     html += '<div class="muted font-mono" style="font-size:11px;">Total: '+weeklyUsersTotal()+' / '+state.settings.usersWeeklyTarget+' ('+Math.round(usersPct())+'%)</div>';
     html += '<div style="margin-top:8px;margin-bottom:14px;">'+progressBar(usersPct(),COLORS.accent2)+'</div>';
 
@@ -686,39 +814,6 @@
   }
 
   // -----------------------------------------------------------------------
-  // DRIVING tab
-  // -----------------------------------------------------------------------
-  function drivingStep(n, key, label){
-    var on = !!state.driving[key];
-    return '<div class="driving-step">'+
-      '<span class="step-number">'+n+'</span>'+
-      '<button class="check-left" style="flex:1;" data-action="toggle" data-path="driving.'+key+'">'+
-        '<span class="checkbox'+(on?' checked':'')+'">'+(on?icon("check",12,"#FFFFFF"):'')+'</span>'+
-        '<span style="font-size:14px;color:'+(on?COLORS.ink:COLORS.inkMuted)+'">'+label+'</span>'+
-      '</button>'+
-    '</div>';
-  }
-  function buildDrivingTab(){
-    var html = '<div class="section-tab">';
-    html += cardOpen()+'<div class="gap2">'+icon("car",14,COLORS.gold)+eyebrow("Driving license")+'</div>'+
-      '<div style="margin-top:12px;">'+progressBar(drivingPct(),COLORS.accent)+'</div>'+
-      '<div class="muted font-mono" style="font-size:11px;margin:4px 0 12px;">'+Math.round(drivingPct())+'% complete</div>';
-
-    html += drivingStep("01","theoryBooked","Book theory test");
-    html += drivingStep("02","theoryPassed","Pass theory test");
-    html += '<div class="driving-step"><span class="step-number">03</span>'+
-      '<span style="font-size:14px;flex:1;">Practice hours logged</span>'+
-      stepperHTML("driving.hoursLogged", state.driving.hoursLogged, 0)+
-    '</div>';
-    html += drivingStep("04","practicalBooked","Book practical test");
-    html += drivingStep("05","practicalPassed","Pass practical test");
-
-    html += cardClose();
-    html += '</div>';
-    return html;
-  }
-
-  // -----------------------------------------------------------------------
   // Settings modal
   // -----------------------------------------------------------------------
   function settingsField(label, path, value, step){
@@ -757,12 +852,12 @@
   // Footer / save indicator
   // -----------------------------------------------------------------------
   function buildFooter(){
-    return '<div class="save-indicator"><span class="muted font-mono" id="save-text" style="font-size:10px;text-transform:uppercase;letter-spacing:.15em;">Saved automatically · private to this device</span></div>';
+    return '<div class="save-indicator"><span class="muted font-mono" id="save-text" style="font-size:10px;text-transform:uppercase;letter-spacing:.15em;">Saved automatically \u00b7 private to this device</span></div>';
   }
   function updateSaveIndicator(){
     var el = document.getElementById("save-text");
     if(el && state.lastSavedAt){
-      el.textContent = "Saved " + state.lastSavedAt.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"}) + " · private to this device";
+      el.textContent = "Saved " + state.lastSavedAt.toLocaleTimeString("en-US",{hour:"2-digit",minute:"2-digit"}) + " \u00b7 private to this device";
     }
   }
 
@@ -772,10 +867,10 @@
   function render(){
     var html = buildHeader() + buildMetrics() + buildTabsNav();
     if(state.activeTab==="today") html += buildTodayTab();
+    else if(state.activeTab==="overview") html += buildOverviewTab();
     else if(state.activeTab==="week") html += buildWeekTab();
     else if(state.activeTab==="notes") html += buildNotesTab();
     else if(state.activeTab==="trends") html += buildTrendsTab();
-    else if(state.activeTab==="driving") html += buildDrivingTab();
     html += buildFooter();
     html += buildSettingsModal();
 
@@ -822,6 +917,25 @@
     saveDaily();
   }
 
+  function addOneTimeTask(category){
+    var val = (state.ephemeral.newTask[category] || "").trim();
+    state.ephemeral.newTask[category] = "";
+    if(!val) return;
+    state.oneTimeTasks.push({
+      id: Date.now().toString() + Math.random().toString(36).slice(2),
+      category: category, label: val, done:false, completedAt:null
+    });
+    saveOneTimeTasks();
+  }
+  function toggleOneTimeTask(id){
+    var t = null;
+    for(var i=0;i<state.oneTimeTasks.length;i++){ if(state.oneTimeTasks[i].id===id){ t = state.oneTimeTasks[i]; break; } }
+    if(!t) return;
+    t.done = !t.done;
+    t.completedAt = t.done ? todayKey : null;
+    saveOneTimeTasks();
+  }
+
   function submitWeight(){
     var val = parseFloat(state.ephemeral.weightInput);
     state.ephemeral.weightInput = "";
@@ -855,11 +969,11 @@
   function exportData(){
     var out = {
       settings: dbGet("settings", DEFAULT_SETTINGS),
-      driving: dbGet("driving", DEFAULT_DRIVING),
       financial: dbGet("financial", DEFAULT_FINANCIAL),
       weightHistory: dbGet("weight-history", []),
       dietStreak: dbGet("diet-streak", DEFAULT_STREAK),
       notes: dbGet("notes", []),
+      oneTimeTasks: dbGet("one-time-tasks", []),
       daily: {}, weekly: {}, monthly: {}
     };
     dbListKeys("daily:").forEach(function(k){ out.daily[k] = dbGet(k, null); });
@@ -884,11 +998,11 @@
         var parsed = JSON.parse(reader.result);
         if(!window.confirm("This will replace all current data with the backup file. Continue?")) return;
         if(parsed.settings) dbSet("settings", parsed.settings);
-        if(parsed.driving) dbSet("driving", parsed.driving);
         if(parsed.financial) dbSet("financial", parsed.financial);
         if(parsed.weightHistory) dbSet("weight-history", parsed.weightHistory);
         if(parsed.dietStreak) dbSet("diet-streak", parsed.dietStreak);
         if(parsed.notes) dbSet("notes", parsed.notes);
+        if(parsed.oneTimeTasks) dbSet("one-time-tasks", parsed.oneTimeTasks);
         Object.keys(parsed.daily||{}).forEach(function(k){ dbSet(k, parsed.daily[k]); });
         Object.keys(parsed.weekly||{}).forEach(function(k){ dbSet(k, parsed.weekly[k]); });
         Object.keys(parsed.monthly||{}).forEach(function(k){ dbSet(k, parsed.monthly[k]); });
@@ -934,7 +1048,7 @@
       case "set": {
         var p2 = el.dataset.path, v = el.dataset.value;
         var num = parseFloat(v);
-        setPath(state, p2, isNaN(num) || !/^-?\d+(\.\d+)?$/.test(v) ? v : num);
+        setPath(state, p2, (isNaN(num) || !/^-?\d+(\.\d+)?$/.test(v)) ? v : num);
         saveByPath(p2);
         render(); break;
       }
@@ -949,6 +1063,8 @@
       case "toggle-supplement": toggleSupplement(el.dataset.name); render(); break;
       case "remove-supplement": removeSupplement(el.dataset.name); render(); break;
       case "add-supplement": addSupplement(); render(); break;
+      case "add-onetime": addOneTimeTask(el.dataset.category); render(); break;
+      case "toggle-onetime": toggleOneTimeTask(el.dataset.id); render(); break;
       case "toggle-weight-input": state.ephemeral.showWeightInput = !state.ephemeral.showWeightInput; render(); break;
       case "submit-weight": submitWeight(); render(); break;
       case "edit-financial-toggle": state.editingFinancial = !state.editingFinancial; render(); break;
@@ -969,8 +1085,6 @@
     if(e.target.type === "number" && isNaN(value)) value = 0;
     setPath(state, path, value);
     if(path.indexOf("ephemeral.")===0){
-      // ephemeral fields aren't persisted; just keep the disabled state of
-      // the "Save entry" button in sync without a full re-render.
       if(path === "ephemeral.noteDraft"){
         var btn = document.querySelector('[data-action="add-note"]');
         if(btn) btn.disabled = !value.trim();
@@ -981,8 +1095,9 @@
   });
 
   document.addEventListener("keydown", function(e){
-    if(e.key === "Enter" && e.target.dataset && e.target.dataset.enterAction === "add-supplement"){
-      addSupplement(); render();
+    if(e.key === "Enter" && e.target.dataset){
+      if(e.target.dataset.enterAction === "add-supplement"){ addSupplement(); render(); }
+      else if(e.target.dataset.enterAction === "add-onetime"){ addOneTimeTask(e.target.dataset.category); render(); }
     }
   });
 
